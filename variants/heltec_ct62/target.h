@@ -22,3 +22,6 @@ extern SensorManager sensors;
 
 bool radio_init();
 mesh::LocalIdentity radio_new_identity();
+#if defined(ESP32_ENABLE_PM)
+void esp32_pm_set_gps_active(bool active);
+#endif

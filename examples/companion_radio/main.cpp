@@ -367,11 +367,23 @@ void loop() {
   external_watchdog.loop();
 #endif
 
+#if defined(ESP32_ENABLE_PM) && ENV_INCLUDE_GPS == 1
+  {
+    LocationProvider* pm_loc = sensors.getLocationProvider();
+    bool gps_active = pm_loc != nullptr && pm_loc->isGpsOn() && pm_loc->isActive();
+    esp32_pm_set_gps_active(gps_active);
+  }
+#endif
+
   if (!the_mesh.hasPendingWork()) {
 #if defined(NRF52_PLATFORM)
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #elif defined(ESP32) && defined(ESP32_LOOP_DELAY_MS)
+#if defined(ESP32_ENABLE_PM)
+    delay(10); // long enough for FreeRTOS tickless idle to enter light sleep
+#else
     delay(ESP32_LOOP_DELAY_MS); // yield to idle task between loop iterations
+#endif
 #endif
   }
 

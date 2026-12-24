@@ -594,33 +594,38 @@ bool EnvironmentSensorManager::begin() {
   MESH_DEBUG_PRINTLN("Second I2C initialized on pins SDA: %d SCL: %d", ENV_PIN_SDA, ENV_PIN_SCL);
   #endif
 
-  // Scan the I2C bus before touching any sensor library.
-  bool detected[128] = {};
-  scanI2CBus(TELEM_WIRE, detected);
-
-  // Walk the sensor table and initialize only detected devices.
   _active_sensor_count = 0;
-  for (size_t i = 0; i < SENSOR_TABLE_SIZE && _active_sensor_count < MAX_ACTIVE_SENSORS; i++) {
-    const SensorDef& def = SENSOR_TABLE[i];
-    // One static driver instance per type: an alternate address is a fallback, not a second device.
-    bool already_active = false;
-    for (int j = 0; j < _active_sensor_count; j++) {
-      if (_active_sensors[j].query == def.query) { already_active = true; break; }
-    }
-    if (already_active) continue;
-    if (!detected[def.address]) {
-      MESH_DEBUG_PRINTLN("%s not detected at I2C address %02X", def.name, def.address);
-      continue;
-    }
-    uint8_t n = def.init(TELEM_WIRE, def.address);
-    if (n == 0) {
-      MESH_DEBUG_PRINTLN("%s found at %02X but failed to initialize", def.name, def.address);
-      continue;
-    }
-    MESH_DEBUG_PRINTLN("Found %s at address: %02X", def.name, def.address);
-    detected[def.address] = false;  // consumed; later entries must not re-claim this device
-    for (uint8_t sub = 0; sub < n && _active_sensor_count < MAX_ACTIVE_SENSORS; sub++) {
-      _active_sensors[_active_sensor_count++] = { def.query, sub };
+
+  // With no I2C sensor compiled in (for example a GPS-only build), skip the
+  // bus scan entirely: it would only touch an uninitialized Wire bus.
+  if (SENSOR_TABLE_SIZE > 0) {
+    // Scan the I2C bus before touching any sensor library.
+    bool detected[128] = {};
+    scanI2CBus(TELEM_WIRE, detected);
+
+    // Walk the sensor table and initialize only detected devices.
+    for (size_t i = 0; i < SENSOR_TABLE_SIZE && _active_sensor_count < MAX_ACTIVE_SENSORS; i++) {
+      const SensorDef& def = SENSOR_TABLE[i];
+      // One static driver instance per type: an alternate address is a fallback, not a second device.
+      bool already_active = false;
+      for (int j = 0; j < _active_sensor_count; j++) {
+        if (_active_sensors[j].query == def.query) { already_active = true; break; }
+      }
+      if (already_active) continue;
+      if (!detected[def.address]) {
+        MESH_DEBUG_PRINTLN("%s not detected at I2C address %02X", def.name, def.address);
+        continue;
+      }
+      uint8_t n = def.init(TELEM_WIRE, def.address);
+      if (n == 0) {
+        MESH_DEBUG_PRINTLN("%s found at %02X but failed to initialize", def.name, def.address);
+        continue;
+      }
+      MESH_DEBUG_PRINTLN("Found %s at address: %02X", def.name, def.address);
+      detected[def.address] = false;  // consumed; later entries must not re-claim this device
+      for (uint8_t sub = 0; sub < n && _active_sensor_count < MAX_ACTIVE_SENSORS; sub++) {
+        _active_sensors[_active_sensor_count++] = { def.query, sub };
+      }
     }
   }
 

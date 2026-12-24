@@ -547,6 +547,11 @@ void MyMesh::onSignedMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uin
 // a configured hashtag group channel (default #gmpony). Kept in MyMesh so the
 // stock app/protocol does not need any changes.
 #if ENV_INCLUDE_GPS == 1
+#ifdef PET_DEBUG
+  #define PET_LOG(...) Serial.printf("PETDBG: " __VA_ARGS__)
+#else
+  #define PET_LOG(...) do {} while (0)
+#endif
 #define PET_REPORT_INTERVAL_MIN   30UL
 #define PET_REPORT_INTERVAL_MAX   86400UL
 #define PET_SMART_GPS_MAX         10000UL
@@ -646,6 +651,18 @@ void MyMesh::petInit() {
   _pet_have_last_pos = false;
   _pet_last_lat = 0;
   _pet_last_lon = 0;
+#ifdef PET_DEBUG
+  PET_LOG("init: report=%lus smart=%lum gps_enabled=%d\n",
+          (unsigned long)_prefs.pet_report_interval, (unsigned long)_prefs.pet_smart_gps_threshold,
+          (int)_prefs.gps_enabled);
+#ifdef MAX_GROUP_CHANNELS
+  ChannelDetails dbg;
+  for (int i = 0; i < MAX_GROUP_CHANNELS; i++) {
+    if (getChannel(i, dbg)) PET_LOG("ch[%d]='%s'\n", i, dbg.name);
+  }
+#endif
+  PET_LOG("pet channel index=%d location=%p\n", petFindChannel(), (void*)sensors.getLocationProvider());
+#endif
 }
 
 void MyMesh::petReply(int channel_idx, const char* text) {
@@ -735,7 +752,10 @@ bool MyMesh::petSendReport(bool force, int channel_idx) {
 #ifdef MAX_GROUP_CHANNELS
   if (channel_idx < 0) channel_idx = petFindChannel();
   ChannelDetails channel;
-  if (channel_idx < 0 || channel_idx >= MAX_GROUP_CHANNELS || !getChannel(channel_idx, channel)) return false;
+  if (channel_idx < 0 || channel_idx >= MAX_GROUP_CHANNELS || !getChannel(channel_idx, channel)) {
+    PET_LOG("sendReport: no pet channel (idx=%d)\n", channel_idx);
+    return false;
+  }
 #else
   (void)force;
   (void)channel_idx;
@@ -773,8 +793,10 @@ bool MyMesh::petSendReport(bool force, int channel_idx) {
     snprintf(text, sizeof(text), "PET no fix%s batt=%umV", gps_state, (unsigned)batt_mv);
   }
 
-  if (!sendGroupMessage(getRTCClock()->getCurrentTimeUnique(), channel.channel,
-                        _prefs.node_name, text, strlen(text))) {
+  bool sent = sendGroupMessage(getRTCClock()->getCurrentTimeUnique(), channel.channel,
+                               _prefs.node_name, text, strlen(text));
+  PET_LOG("sendReport: ch=%d force=%d fix=%d text='%s' sent=%d\n", channel_idx, (int)force, (int)has_fix, text, (int)sent);
+  if (!sent) {
     return false;
   }
 
@@ -794,11 +816,13 @@ void MyMesh::petLoop() {
   if (interval < PET_REPORT_INTERVAL_MIN) interval = PET_REPORT_INTERVAL_MIN;
   if (interval > PET_REPORT_INTERVAL_MAX) interval = PET_REPORT_INTERVAL_MAX;
   _pet_next_report = millis() + (unsigned long)interval * 1000UL;
+  PET_LOG("loop: periodic report, next in %lus\n", (unsigned long)interval);
   petSendReport(false);
 }
 
 bool MyMesh::petHandleChannelCommand(const char* text, int channel_idx) {
 #ifdef MAX_GROUP_CHANNELS
+  PET_LOG("channel msg ch=%d petCh=%d text='%s'\n", channel_idx, petFindChannel(), text ? text : "(null)");
   ChannelDetails channel;
   if (channel_idx < 0 || channel_idx >= MAX_GROUP_CHANNELS || !getChannel(channel_idx, channel)) return false;
   if (!petIsPetChannelName(channel.name)) return false;
@@ -930,7 +954,20 @@ bool MyMesh::petHandleChannelCommand(const char* text, int channel_idx) {
     return true;
   }
 
-  petReply(channel_idx, "PET: report <s> | gps <s> | smart <m> | now | status");
+  if (petEqualsCI(cmd, "diag")) {
+    LocationProvider* location = sensors.getLocationProvider();
+    if (location == nullptr) {
+      petReply(channel_idx, "Error: no GPS provider");
+    } else {
+      char diag[128];
+      diag[0] = 0;
+      location->formatDiagnostics(diag, sizeof(diag));
+      petReply(channel_idx, diag);
+    }
+    return true;
+  }
+
+  petReply(channel_idx, "PET: report <s> | gps <s> | smart <m> | now | status | diag");
   return true;
 }
 #endif
@@ -2552,6 +2589,16 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
       _prefs.getGpsPrefs()->apply(sensors);
       savePrefs();
       strcpy(reply, "OK");
+    }
+    return true;
+  }
+  if (strcmp(command, "pet diag") == 0) {
+    LocationProvider* location = sensors.getLocationProvider();
+    if (location == nullptr) {
+      strcpy(reply, "Error: no GPS provider");
+    } else {
+      reply[0] = 0;
+      location->formatDiagnostics(reply, 160);
     }
     return true;
   }

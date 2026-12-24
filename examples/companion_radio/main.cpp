@@ -370,6 +370,8 @@ void loop() {
   if (!the_mesh.hasPendingWork()) {
 #if defined(NRF52_PLATFORM)
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
+#elif defined(ESP32) && defined(ESP32_LOOP_DELAY_MS)
+    delay(ESP32_LOOP_DELAY_MS); // yield to idle task between loop iterations
 #endif
   }
 
